@@ -97,17 +97,19 @@ jobs:
           path = Path(".release-lui/platform/native/lui_metal/lui_metal_stubs.m")
           text = path.read_text(encoding="utf-8")
           old = "        o.mathMode = MTLMathModeSafe;"
-          new = """#if defined(__MAC_15_0)
-        if (@available(macOS 15.0, *)) {
-            o.mathMode = MTLMathModeSafe;
-        } else
-#endif
-        {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            o.fastMathEnabled = NO;
-#pragma clang diagnostic pop
-        }"""
+          new = "\n".join([
+              "#if defined(__MAC_15_0)",
+              "        if (@available(macOS 15.0, *)) {",
+              "            o.mathMode = MTLMathModeSafe;",
+              "        } else",
+              "#endif",
+              "        {",
+              "#pragma clang diagnostic push",
+              '#pragma clang diagnostic ignored "-Wdeprecated-declarations"',
+              "            o.fastMathEnabled = NO;",
+              "#pragma clang diagnostic pop",
+              "        }",
+          ])
           assert old in text, "Expected MTLMathModeSafe line not found in lui_metal_stubs.m"
           path.write_text(text.replace(old, new, 1), encoding="utf-8")
           print("Patched", path)
