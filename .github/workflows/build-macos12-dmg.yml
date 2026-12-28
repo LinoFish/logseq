@@ -17,6 +17,8 @@ env:
   OCAML_VERSION: '5.5.2'
   MACOSX_DEPLOYMENT_TARGET: '12.0'
   CMAKE_OSX_DEPLOYMENT_TARGET: '12.0'
+  CMAKE_OSX_ARCHITECTURES: 'x86_64'
+  LOGSEQ_MACOS_ARCH: 'x86_64'
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
   DIST: deps/ui/_build/native-experimental
   LOGSEQ_MACOS_APP_NAME: LogseqLUI.app
@@ -24,12 +26,20 @@ env:
 jobs:
   build-macos12-dmg:
     name: Build LogseqLUI macOS 12 x64 DMG
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 150
     defaults:
       run:
         shell: bash
     steps:
+      - name: Ensure Rosetta 2 for x86_64 builds
+        run: |
+          set -euo pipefail
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            softwareupdate --install-rosetta --agree-to-license
+          fi
+          arch -x86_64 uname -m
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -103,30 +113,31 @@ jobs:
             brew list --formula --versions "$formula" || brew install "$formula"
           done
 
-      - name: Restore macOS 12 native C dependencies cache
+      - name: Restore macOS 12 x64 native C dependencies cache
         id: cdeps-cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/macos12-deps
-          key: macos12-cdeps-x64-v1-webp150-ffi346-gmp630-sqlite3490100
+          key: macos12-cdeps-x64-rosetta-v1-webp150-ffi346-gmp630-sqlite3490100
 
-      - name: Build macOS 12 native C dependencies from source
+      - name: Build macOS 12 x64 native C dependencies from source
         if: steps.cdeps-cache.outputs.cache-hit != 'true'
         run: |
-          set -euo pipefail
+          arch -x86_64 /bin/bash -euo pipefail <<'EOS'
           DEPS="${{ runner.temp }}/macos12-deps"
           SRC="${{ runner.temp }}/macos12-src"
           mkdir -p "$DEPS" "$SRC"
           JOBS=$(sysctl -n hw.ncpu)
           export MACOSX_DEPLOYMENT_TARGET=12.0
           export CMAKE_OSX_DEPLOYMENT_TARGET=12.0
-          export CFLAGS="-O2 -mmacosx-version-min=12.0"
-          export CXXFLAGS="-O2 -mmacosx-version-min=12.0"
-          export LDFLAGS="-mmacosx-version-min=12.0"
+          export CMAKE_OSX_ARCHITECTURES=x86_64
+          export CFLAGS="-arch x86_64 -O2 -mmacosx-version-min=12.0"
+          export CXXFLAGS="-arch x86_64 -O2 -mmacosx-version-min=12.0"
+          export LDFLAGS="-arch x86_64 -mmacosx-version-min=12.0"
 
           cd "$SRC"
 
-          echo "=== Building libffi 3.4.6 ==="
+          echo "=== Building libffi 3.4.6 (x86_64, macOS 12.0) ==="
           curl -fsSL https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz -o libffi.tar.gz
           tar -xf libffi.tar.gz
           (
@@ -136,7 +147,7 @@ jobs:
             make install
           )
 
-          echo "=== Building gmp 6.3.0 ==="
+          echo "=== Building gmp 6.3.0 (x86_64, macOS 12.0) ==="
           curl -fsSL https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz -o gmp.tar.xz
           tar -xf gmp.tar.xz
           (
@@ -146,7 +157,7 @@ jobs:
             make install
           )
 
-          echo "=== Building sqlite 3.49.1 ==="
+          echo "=== Building sqlite 3.49.1 (x86_64, macOS 12.0) ==="
           curl -fsSL https://www.sqlite.org/2025/sqlite-autoconf-3490100.tar.gz -o sqlite.tar.gz
           tar -xf sqlite.tar.gz
           (
@@ -157,7 +168,7 @@ jobs:
             make install
           )
 
-          echo "=== Building libwebp 1.5.0 ==="
+          echo "=== Building libwebp 1.5.0 (x86_64, macOS 12.0) ==="
           curl -fsSL https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0.tar.gz -o libwebp.tar.gz
           tar -xf libwebp.tar.gz
           (
@@ -166,6 +177,7 @@ jobs:
               -DCMAKE_INSTALL_PREFIX="$DEPS" \
               -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+              -DCMAKE_OSX_ARCHITECTURES=x86_64 \
               -DCMAKE_INSTALL_NAME_DIR="$DEPS/lib" \
               -DBUILD_SHARED_LIBS=ON \
               -DWEBP_BUILD_ANIM_UTILS=OFF \
@@ -181,8 +193,9 @@ jobs:
             cmake --install build
             cp COPYING "$DEPS/COPYING"
           )
+          EOS
 
-      - name: Save macOS 12 native C dependencies cache
+      - name: Save macOS 12 x64 native C dependencies cache
         if: steps.cdeps-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
@@ -198,20 +211,21 @@ jobs:
             echo "LIBRARY_PATH=$DEPS/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
           } >> "$GITHUB_ENV"
 
-      - name: Restore pinned SDL3 (macOS 12)
+      - name: Restore pinned SDL3 (macOS 12 x64)
         id: sdl
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/sdl3
-          key: sdl3-macos12-intel-${{ hashFiles('.release-lui/tooling/install_sdl3.py') }}
+          key: sdl3-macos12-x64-rosetta-${{ hashFiles('.release-lui/tooling/install_sdl3.py') }}
 
-      - name: Build pinned SDL3 targeting macOS 12
+      - name: Build pinned SDL3 targeting macOS 12 x64
         if: steps.sdl.outputs.cache-hit != 'true'
         run: python3 .release-lui/tooling/install_sdl3.py "$RUNNER_TEMP/sdl3"
 
       - name: Configure pinned SDL3
         run: |
           test -f "$RUNNER_TEMP/sdl3/lib/libSDL3.dylib"
+          lipo -archs "$RUNNER_TEMP/sdl3/lib/libSDL3.dylib"
           {
             echo "SDL3_LIBRARY=$RUNNER_TEMP/sdl3/lib/libSDL3.dylib"
             echo "PKG_CONFIG_PATH=$RUNNER_TEMP/sdl3/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -224,21 +238,22 @@ jobs:
           path: ${{ runner.temp }}/sdl3
           key: ${{ steps.sdl.outputs.cache-primary-key }}
 
-      - name: Restore opam switch cache
+      - name: Restore opam switch cache (x86_64)
         id: opam-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             ~/.opam
             _opam
-          key: macos12-x64-opam-${{ env.OCAML_VERSION }}-${{ steps.meta.outputs.pin_hash }}-${{ hashFiles('deps/db-worker/scripts/install-opam-deps.sh', 'deps/db-worker/dune-project', 'deps/db-worker/logseq-db-worker.opam', 'deps/native-http/*', 'deps/ui/scripts/install-opam-deps.sh', 'deps/ui/dune-project') }}
+          key: macos12-x64-rosetta-opam-${{ env.OCAML_VERSION }}-${{ steps.meta.outputs.pin_hash }}-${{ hashFiles('deps/db-worker/scripts/install-opam-deps.sh', 'deps/db-worker/dune-project', 'deps/db-worker/logseq-db-worker.opam', 'deps/native-http/*', 'deps/ui/scripts/install-opam-deps.sh', 'deps/ui/dune-project') }}
           restore-keys: |
-            macos12-x64-opam-${{ env.OCAML_VERSION }}-
+            macos12-x64-rosetta-opam-${{ env.OCAML_VERSION }}-
 
-      - name: Install pinned opam and select local switch
+      - name: Install pinned x86_64 opam and select local switch
         env:
+          RUNNER_ARCH: X64
           CACHE_HIT: ${{ steps.opam-cache.outputs.cache-matched-key != '' }}
-        run: bash .github/scripts/desktop-opam.sh
+        run: arch -x86_64 /bin/bash .github/scripts/desktop-opam.sh
 
       - name: Install native theme generator dependencies
         run: pnpm install --dev --ignore-scripts --frozen-lockfile
@@ -248,27 +263,28 @@ jobs:
 
       - name: Pin Dune 3.24.2
         if: steps.opam-cache.outputs.cache-hit != 'true'
-        run: opam pin add --no-action --yes dune 3.24.2
+        run: arch -x86_64 opam pin add --no-action --yes dune 3.24.2
 
-      - name: Install worker opam dependencies
+      - name: Install worker opam dependencies (x86_64)
         if: steps.opam-cache.outputs.cache-hit != 'true'
         working-directory: deps/db-worker
         env:
           OPAM_INSTALL_LOCKED_PINS: '1'
-        run: sh scripts/install-opam-deps.sh
+        run: arch -x86_64 /bin/sh scripts/install-opam-deps.sh
 
-      - name: Install UI opam dependencies
+      - name: Install UI opam dependencies (x86_64)
         if: steps.opam-cache.outputs.cache-hit != 'true'
         working-directory: deps/ui
         env:
           OPAM_INSTALL_LOCKED_PINS: '1'
-        run: sh scripts/install-opam-deps.sh
+        run: arch -x86_64 /bin/sh scripts/install-opam-deps.sh
 
       - name: Validate and prune opam switch
         if: steps.opam-cache.outputs.cache-hit != 'true'
         run: |
-          opam exec -- ocamlfind query lui.host
-          opam clean --all-switches --download-cache --logs --repo-cache --unused-repositories
+          arch -x86_64 opam exec -- ocamlfind query lui.host
+          arch -x86_64 opam exec -- ocamlopt -config | grep architecture
+          arch -x86_64 opam clean --all-switches --download-cache --logs --repo-cache --unused-repositories
 
       - name: Save opam switch cache
         if: steps.opam-cache.outputs.cache-hit != 'true'
@@ -283,17 +299,17 @@ jobs:
         run: |
           ir="$RUNNER_TEMP/host-intel.ll"
           read -ra flags <<< "$(pkg-config --cflags sdl3 libwebp)"
-          xcrun clang -O1 -S -emit-llvm -I"$(opam exec -- ocamlc -where)" \
+          xcrun clang -arch x86_64 -O1 -S -emit-llvm -I"$(arch -x86_64 opam exec -- ocamlc -where)" \
             "${flags[@]}" deps/ui/ocaml_host/ocaml_host_stubs.c -o "$ir"
           if grep -E '@objc_msgSend\(.*sret\(' "$ir"; then
             echo "Intel Objective-C structure returns require objc_msgSend_stret" >&2
             exit 1
           fi
 
-      - name: Build LogseqLUI.app
+      - name: Build LogseqLUI.app (x86_64)
         run: python3 deps/ui/ocaml_host/build.py
 
-      - name: Verify macOS 12 compatibility and bundle isolation
+      - name: Verify macOS 12 x86_64 compatibility and bundle isolation
         run: |
           python3 - <<'PY'
           import os, plistlib, re, subprocess, sys
@@ -327,20 +343,21 @@ jobs:
                   continue
               checked += 1
               rel = p.relative_to(app)
-              # Check minos <= 12.0
+              archs = subprocess.check_output(["lipo", "-archs", str(p)], text=True).split()
+              if "x86_64" not in archs:
+                  errors.append(f"{rel}: missing x86_64 slice (archs={archs})")
               out = subprocess.check_output(["vtool", "-show-build", str(p)], text=True)
               minos_vals = re.findall(r"minos\s+([0-9]+(?:\.[0-9]+)*)", out)
               for v in minos_vals:
                   parts = tuple(int(x) for x in v.split("."))
                   if parts > (12, 0):
                       errors.append(f"{rel}: minos {v} > 12.0")
-              # Check no unbundled Homebrew/local dylibs
               deps = subprocess.check_output(["otool", "-L", str(p)], text=True)
               for line in deps.splitlines()[1:]:
                   dep = line.strip().split(" (", 1)[0]
                   if dep.startswith(("/usr/local/", "/opt/homebrew/", "/Users/")):
                       errors.append(f"{rel}: external dependency {dep}")
-              print(f"OK {rel}: minos={minos_vals}")
+              print(f"OK {rel}: archs={archs} minos={minos_vals}")
 
           print(f"Checked {checked} Mach-O binaries.")
           if errors:

@@ -581,7 +581,11 @@ def build(output, lui_source=None, build_root=None, identity=None):
             run("install_name_tool", "-id", f"@executable_path/../Frameworks/{host.name}", host)
             ocaml_include = subprocess.check_output(
                 ["opam", "exec", "--", "ocamlc", "-where"], text=True, env=build_environment).strip()
-            run("cc", "-Os", "-I", ocaml_include, HERE / "macos_launcher.c", host, "-o", launcher)
+            launcher_cmd = ["cc", "-Os"]
+            if build_environment.get("LOGSEQ_MACOS_ARCH"):
+                launcher_cmd.extend(["-arch", build_environment["LOGSEQ_MACOS_ARCH"]])
+            launcher_cmd.extend(["-I", ocaml_include, HERE / "macos_launcher.c", host, "-o", launcher])
+            run(*launcher_cmd)
             code_editor_source = host_build / "default/native/code_editor/logseq_code_editor.cmxs"
             code_editor = frameworks / code_editor_source.name
             shutil.copy2(code_editor_source, code_editor)
