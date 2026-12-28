@@ -316,9 +316,11 @@ jobs:
 
       - name: Install pinned x86_64 opam and select local switch
         env:
-          RUNNER_ARCH: X64
           CACHE_HIT: ${{ steps.opam-cache.outputs.cache-matched-key != '' }}
-        run: arch -x86_64 /bin/bash .github/scripts/desktop-opam.sh
+        run: |
+          arch -x86_64 /usr/bin/env RUNNER_ARCH=X64 /bin/bash .github/scripts/desktop-opam.sh
+          file "$RUNNER_TEMP/opam-bin/opam"
+          "$RUNNER_TEMP/opam-bin/opam" exec -- ocamlopt -config | grep -E 'architecture|system|c_compiler'
 
       - name: Install native theme generator dependencies
         run: pnpm install --dev --ignore-scripts --frozen-lockfile
