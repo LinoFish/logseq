@@ -26,7 +26,7 @@ env:
 jobs:
   build-macos12-dmg:
     name: Build LogseqLUI macOS 12 x64 DMG
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 150
     defaults:
       run:
@@ -101,9 +101,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: '26.3'
+      - name: Show Xcode version
+        run: xcodebuild -version && xcrun --show-sdk-version
 
       - name: Install build-time tools (pkgconf, dylibbundler, cmake)
         run: |
