@@ -319,6 +319,9 @@ jobs:
           CACHE_HIT: ${{ steps.opam-cache.outputs.cache-matched-key != '' }}
         run: |
           arch -x86_64 /usr/bin/env RUNNER_ARCH=X64 /bin/bash .github/scripts/desktop-opam.sh
+          # All native C deps (libffi, gmp, sqlite, libwebp, sdl3) are built from source
+          # for macOS 12 x86_64 in $RUNNER_TEMP; disable Homebrew depext checks.
+          "$RUNNER_TEMP/opam-bin/opam" option --global depext=false
           file "$RUNNER_TEMP/opam-bin/opam"
           "$RUNNER_TEMP/opam-bin/opam" exec -- ocamlopt -config | grep -E 'architecture|system|c_compiler'
 
