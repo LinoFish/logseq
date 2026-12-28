@@ -22,7 +22,7 @@ let home () =
 let root_dir () =
   match Sys.getenv_opt "LOGSEQ_ROOT_DIR" with
   | Some d -> d
-  | None -> Filename.concat (home ()) "logseq"
+  | None -> Filename.concat (home ()) "logseq-lui"
 
 let realpath p = try Unix.realpath p with _ -> p
 

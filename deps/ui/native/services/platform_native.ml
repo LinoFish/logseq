@@ -157,7 +157,7 @@ let app_support_dir =
     | None ->
         Filename.concat
           (Filename.concat (Unix.getenv "HOME") "Library")
-          "Application Support/logseq"
+          "Application Support/LogseqLUI"
   in
   fun () -> path
 

@@ -50,7 +50,7 @@ let try_lock_editor () =
 let install () =
   let directory = Platform_native.app_support_dir () in
   Platform_native.mkdir_p directory;
-  let name = "com.logseq.capture." ^ Daemon_client.sha256_hex (Unix.realpath directory) in
+  let name = "com.linofish.logseq.lui.capture." ^ Daemon_client.sha256_hex (Unix.realpath directory) in
   let executable, editor = executables () in
   let login = Capture_login.create ~listener:executable ~editor ~name ~directory in
   let lock = Unix.openfile (Filename.concat directory "quick-capture.lock")

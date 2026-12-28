@@ -1,0 +1,381 @@
+name: Build macOS 12 DMG (Logseq LUI)
+
+on:
+  push:
+    branches: ['refactor/lui-macos12']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  OCAML_VERSION: '5.5.2'
+  MACOSX_DEPLOYMENT_TARGET: '12.0'
+  CMAKE_OSX_DEPLOYMENT_TARGET: '12.0'
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+  DIST: deps/ui/_build/native-experimental
+  LOGSEQ_MACOS_APP_NAME: LogseqLUI.app
+
+jobs:
+  build-macos12-dmg:
+    name: Build LogseqLUI macOS 12 x64 DMG
+    runs-on: macos-15-intel
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Resolve metadata and opam pins
+        id: meta
+        run: |
+          set -euo pipefail
+          lui=$(sed -n 's/.*lui\.git#\([0-9a-f]\{40\}\).*/\1/p' deps/ui/scripts/install-opam-deps.sh | head -1)
+          test -n "$lui"
+          version=$(node -p 'require("./resources/package.json").version')
+          build=$(date +%s)
+          build_time=$(date -u -r "$build" +%Y-%m-%dT%H:%M:%SZ)
+          grep -hEo 'git\+https://github\.com/[^"[:space:]]+#[a-zA-Z0-9._/-]+' \
+            deps/ui/scripts/install-opam-deps.sh deps/db-worker/scripts/install-opam-deps.sh | sort -u | while IFS= read -r pin; do
+            source_ref="${pin#git+https://github.com/}"
+            repo="${source_ref%%#*}"
+            ref="${source_ref##*#}"
+            sha="$ref"
+            if [[ ! "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+              sha=$(git ls-remote --exit-code "https://github.com/$repo" "refs/heads/$ref" | cut -f1)
+            fi
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            echo "$repo $ref $sha"
+          done > release-pins.txt
+          sort -o release-pins.txt release-pins.txt
+          cat release-pins.txt
+          pin_hash=$(shasum -a 256 release-pins.txt | awk '{print $1}')
+          {
+            echo "lui=$lui"
+            echo "version=$version"
+            echo "build=$build"
+            echo "build_time=$build_time"
+            echo "pin_hash=$pin_hash"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "LOGSEQ_NATIVE_BUILD=$build"
+            echo "LOGSEQ_BUILD_TIME=$build_time"
+            echo "LOGSEQ_NATIVE_CHANNEL=beta"
+            echo "OPAM_PIN_LOCK=../../release-pins.txt"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: logseq/lui
+          ref: ${{ steps.meta.outputs.lui }}
+          path: .release-lui
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+
+      - name: Install build-time tools (pkgconf, dylibbundler, cmake)
+        run: |
+          set -euo pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          for formula in pkgconf dylibbundler cmake; do
+            brew list --formula --versions "$formula" || brew install "$formula"
+          done
+
+      - name: Restore macOS 12 native C dependencies cache
+        id: cdeps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/macos12-deps
+          key: macos12-cdeps-x64-v1-webp150-ffi346-gmp630-sqlite3490100
+
+      - name: Build macOS 12 native C dependencies from source
+        if: steps.cdeps-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          DEPS="${{ runner.temp }}/macos12-deps"
+          SRC="${{ runner.temp }}/macos12-src"
+          mkdir -p "$DEPS" "$SRC"
+          JOBS=$(sysctl -n hw.ncpu)
+          export MACOSX_DEPLOYMENT_TARGET=12.0
+          export CMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          export CFLAGS="-O2 -mmacosx-version-min=12.0"
+          export CXXFLAGS="-O2 -mmacosx-version-min=12.0"
+          export LDFLAGS="-mmacosx-version-min=12.0"
+
+          cd "$SRC"
+
+          echo "=== Building libffi 3.4.6 ==="
+          curl -fsSL https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz -o libffi.tar.gz
+          tar -xf libffi.tar.gz
+          (
+            cd libffi-3.4.6
+            ./configure --prefix="$DEPS" --disable-docs
+            make -j"$JOBS"
+            make install
+          )
+
+          echo "=== Building gmp 6.3.0 ==="
+          curl -fsSL https://ftp.gnu.org/gnu/gmp/gmp-6.3.0.tar.xz -o gmp.tar.xz
+          tar -xf gmp.tar.xz
+          (
+            cd gmp-6.3.0
+            ./configure --prefix="$DEPS" --enable-cxx=no
+            make -j"$JOBS"
+            make install
+          )
+
+          echo "=== Building sqlite 3.49.1 ==="
+          curl -fsSL https://www.sqlite.org/2025/sqlite-autoconf-3490100.tar.gz -o sqlite.tar.gz
+          tar -xf sqlite.tar.gz
+          (
+            cd sqlite-autoconf-3490100
+            CFLAGS="$CFLAGS -DSQLITE_ENABLE_FTS5=1 -DSQLITE_ENABLE_JSON1=1 -DSQLITE_ENABLE_RTREE=1 -DSQLITE_ENABLE_COLUMN_METADATA=1" \
+              ./configure --prefix="$DEPS"
+            make -j"$JOBS"
+            make install
+          )
+
+          echo "=== Building libwebp 1.5.0 ==="
+          curl -fsSL https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0.tar.gz -o libwebp.tar.gz
+          tar -xf libwebp.tar.gz
+          (
+            cd libwebp-1.5.0
+            cmake -S . -B build \
+              -DCMAKE_INSTALL_PREFIX="$DEPS" \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+              -DCMAKE_INSTALL_NAME_DIR="$DEPS/lib" \
+              -DBUILD_SHARED_LIBS=ON \
+              -DWEBP_BUILD_ANIM_UTILS=OFF \
+              -DWEBP_BUILD_CWEBP=OFF \
+              -DWEBP_BUILD_DWEBP=OFF \
+              -DWEBP_BUILD_GIF2WEBP=OFF \
+              -DWEBP_BUILD_IMG2WEBP=OFF \
+              -DWEBP_BUILD_VWEBP=OFF \
+              -DWEBP_BUILD_WEBPINFO=OFF \
+              -DWEBP_BUILD_WEBPMUX=OFF \
+              -DWEBP_BUILD_EXTRAS=OFF
+            cmake --build build --parallel "$JOBS"
+            cmake --install build
+            cp COPYING "$DEPS/COPYING"
+          )
+
+      - name: Save macOS 12 native C dependencies cache
+        if: steps.cdeps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/macos12-deps
+          key: ${{ steps.cdeps-cache.outputs.cache-primary-key }}
+
+      - name: Configure macOS 12 C dependency paths
+        run: |
+          DEPS="${{ runner.temp }}/macos12-deps"
+          {
+            echo "PKG_CONFIG_PATH=$DEPS/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+            echo "CPATH=$DEPS/include${CPATH:+:$CPATH}"
+            echo "LIBRARY_PATH=$DEPS/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore pinned SDL3 (macOS 12)
+        id: sdl
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/sdl3
+          key: sdl3-macos12-intel-${{ hashFiles('.release-lui/tooling/install_sdl3.py') }}
+
+      - name: Build pinned SDL3 targeting macOS 12
+        if: steps.sdl.outputs.cache-hit != 'true'
+        run: python3 .release-lui/tooling/install_sdl3.py "$RUNNER_TEMP/sdl3"
+
+      - name: Configure pinned SDL3
+        run: |
+          test -f "$RUNNER_TEMP/sdl3/lib/libSDL3.dylib"
+          {
+            echo "SDL3_LIBRARY=$RUNNER_TEMP/sdl3/lib/libSDL3.dylib"
+            echo "PKG_CONFIG_PATH=$RUNNER_TEMP/sdl3/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          } >> "$GITHUB_ENV"
+
+      - name: Save pinned SDL3
+        if: steps.sdl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/sdl3
+          key: ${{ steps.sdl.outputs.cache-primary-key }}
+
+      - name: Restore opam switch cache
+        id: opam-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.opam
+            _opam
+          key: macos12-x64-opam-${{ env.OCAML_VERSION }}-${{ steps.meta.outputs.pin_hash }}-${{ hashFiles('deps/db-worker/scripts/install-opam-deps.sh', 'deps/db-worker/dune-project', 'deps/db-worker/logseq-db-worker.opam', 'deps/native-http/*', 'deps/ui/scripts/install-opam-deps.sh', 'deps/ui/dune-project') }}
+          restore-keys: |
+            macos12-x64-opam-${{ env.OCAML_VERSION }}-
+
+      - name: Install pinned opam and select local switch
+        env:
+          CACHE_HIT: ${{ steps.opam-cache.outputs.cache-matched-key != '' }}
+        run: bash .github/scripts/desktop-opam.sh
+
+      - name: Install native theme generator dependencies
+        run: pnpm install --dev --ignore-scripts --frozen-lockfile
+
+      - name: Install workspace plugin bundler
+        run: pnpm --dir deps/ui install --ignore-workspace --ignore-scripts --frozen-lockfile
+
+      - name: Pin Dune 3.24.2
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        run: opam pin add --no-action --yes dune 3.24.2
+
+      - name: Install worker opam dependencies
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        working-directory: deps/db-worker
+        env:
+          OPAM_INSTALL_LOCKED_PINS: '1'
+        run: sh scripts/install-opam-deps.sh
+
+      - name: Install UI opam dependencies
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        working-directory: deps/ui
+        env:
+          OPAM_INSTALL_LOCKED_PINS: '1'
+        run: sh scripts/install-opam-deps.sh
+
+      - name: Validate and prune opam switch
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        run: |
+          opam exec -- ocamlfind query lui.host
+          opam clean --all-switches --download-cache --logs --repo-cache --unused-repositories
+
+      - name: Save opam switch cache
+        if: steps.opam-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.opam
+            _opam
+          key: ${{ steps.opam-cache.outputs.cache-primary-key }}
+
+      - name: Check Intel Objective-C structure returns
+        run: |
+          ir="$RUNNER_TEMP/host-intel.ll"
+          read -ra flags <<< "$(pkg-config --cflags sdl3 libwebp)"
+          xcrun clang -O1 -S -emit-llvm -I"$(opam exec -- ocamlc -where)" \
+            "${flags[@]}" deps/ui/ocaml_host/ocaml_host_stubs.c -o "$ir"
+          if grep -E '@objc_msgSend\(.*sret\(' "$ir"; then
+            echo "Intel Objective-C structure returns require objc_msgSend_stret" >&2
+            exit 1
+          fi
+
+      - name: Build LogseqLUI.app
+        run: python3 deps/ui/ocaml_host/build.py
+
+      - name: Verify macOS 12 compatibility and bundle isolation
+        run: |
+          python3 - <<'PY'
+          import os, plistlib, re, subprocess, sys
+          from pathlib import Path
+
+          app = Path(os.environ["DIST"]) / os.environ["LOGSEQ_MACOS_APP_NAME"]
+          assert app.is_dir(), f"Missing app bundle: {app}"
+
+          plist = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+          print("CFBundleDisplayName:", plist.get("CFBundleDisplayName"))
+          print("CFBundleIdentifier:", plist.get("CFBundleIdentifier"))
+          print("LSMinimumSystemVersion:", plist.get("LSMinimumSystemVersion"))
+          assert plist.get("CFBundleIdentifier") == "com.linofish.logseq.lui"
+          assert plist.get("LSMinimumSystemVersion") == "12.0"
+
+          def is_macho(path: Path) -> bool:
+              if path.is_symlink() or not path.is_file():
+                  return False
+              with path.open("rb") as f:
+                  magic = f.read(4)
+              return magic in (
+                  b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+                  b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+                  b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+              )
+
+          errors = []
+          checked = 0
+          for p in sorted(app.rglob("*")):
+              if not is_macho(p):
+                  continue
+              checked += 1
+              rel = p.relative_to(app)
+              # Check minos <= 12.0
+              out = subprocess.check_output(["vtool", "-show-build", str(p)], text=True)
+              minos_vals = re.findall(r"minos\s+([0-9]+(?:\.[0-9]+)*)", out)
+              for v in minos_vals:
+                  parts = tuple(int(x) for x in v.split("."))
+                  if parts > (12, 0):
+                      errors.append(f"{rel}: minos {v} > 12.0")
+              # Check no unbundled Homebrew/local dylibs
+              deps = subprocess.check_output(["otool", "-L", str(p)], text=True)
+              for line in deps.splitlines()[1:]:
+                  dep = line.strip().split(" (", 1)[0]
+                  if dep.startswith(("/usr/local/", "/opt/homebrew/", "/Users/")):
+                      errors.append(f"{rel}: external dependency {dep}")
+              print(f"OK {rel}: minos={minos_vals}")
+
+          print(f"Checked {checked} Mach-O binaries.")
+          if errors:
+              print("COMPATIBILITY ERRORS:", file=sys.stderr)
+              for e in errors:
+                  print("  -", e, file=sys.stderr)
+              sys.exit(1)
+          PY
+          codesign --verify --deep --strict "$DIST/$LOGSEQ_MACOS_APP_NAME"
+
+      - name: Package macOS 12 DMG
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUM: ${{ steps.meta.outputs.build }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$stage"
+          mkdir -p "$stage" builds
+          cp -R "$DIST/$LOGSEQ_MACOS_APP_NAME" "$stage/"
+          ln -s /Applications "$stage/Applications"
+          dmg="builds/LogseqLUI-macos12-x64-${VERSION}-${BUILD_NUM}.dmg"
+          hdiutil create \
+            -volname "Logseq LUI" \
+            -srcfolder "$stage" \
+            -ov \
+            -format UDZO \
+            "$dmg"
+          ls -lh "$dmg"
+          shasum -a 256 "$dmg" > "${dmg}.sha256"
+          cat "${dmg}.sha256"
+
+      - name: Upload macOS 12 DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LogseqLUI-macos12-x64-dmg
+          path: builds/
+          if-no-files-found: error

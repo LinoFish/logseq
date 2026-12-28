@@ -8,7 +8,7 @@ let create ~listener ~editor ~name ~directory =
   let home = Unix.getenv "HOME" in
   let applications = ["/Applications"; Filename.concat home "Applications"] in
   let installed = List.exists (fun root ->
-    listener = Filename.concat root "LogseqNative.app/Contents/Helpers/LogseqCapture") applications in
+    listener = Filename.concat root "LogseqLUI.app/Contents/Helpers/LogseqCapture") applications in
   if not installed || List.exists (fun key -> Sys.getenv_opt key <> None)
        ["LOGSEQ_UI_STATE_DIR"; "LOGSEQ_ROOT_DIR"; "LOGSEQ_GRAPHS_DIR"; "LOGSEQ_NATIVE_TEST_DIR"]
   then None

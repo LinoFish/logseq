@@ -148,12 +148,7 @@ def configure_updates(metadata):
     metadata.update(
         CFBundleShortVersionString=version,
         CFBundleVersion=str(int(os.environ.get("LOGSEQ_NATIVE_BUILD", time.time()))),
-        SUFeedURL=f"https://github.com/logseq/logseq/releases/download/native-{channel}/appcast-{arch}.xml",
-        SUPublicEDKey="U56j34XLppE737k67mE9M2ax/oIdGqvohLlVl5dF0Tk=",
-        SURequireSignedFeed=True,
-        SURequireFeedBundleIdentifier=True,
-        SUVerifyUpdateBeforeExtraction=True,
-        SUEnableAutomaticChecks=True,
+        SUEnableAutomaticChecks=False,
         SUAutomaticallyUpdate=False,
     )
 
@@ -457,7 +452,8 @@ def build(output, lui_source=None, build_root=None, identity=None):
         restore_windows_symlink_placeholders(symlink_originals)
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    destination = output / ("LogseqNative.app" if sys.platform == "darwin" else "logseq-native")
+    app_name = os.environ.get("LOGSEQ_MACOS_APP_NAME", "LogseqLUI.app")
+    destination = output / (app_name if sys.platform == "darwin" else "logseq-native")
     if destination.exists():
         manifest = destination / ("Contents/Resources/native-build.json" if sys.platform == "darwin"
                                   else "Resources/native-build.json")
