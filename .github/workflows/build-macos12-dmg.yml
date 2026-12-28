@@ -96,28 +96,63 @@ jobs:
 
           path = Path(".release-lui/platform/native/lui_metal/lui_metal_stubs.m")
           text = path.read_text(encoding="utf-8")
-          old = "        o.mathMode = MTLMathModeSafe;"
-          new = "\n".join([
-              "#if defined(__MAC_15_0)",
-              "        if (@available(macOS 15.0, *)) {",
-              "            o.mathMode = MTLMathModeSafe;",
-              "        } else",
-              "#endif",
-              "        {",
-              "#pragma clang diagnostic push",
-              '#pragma clang diagnostic ignored "-Wdeprecated-declarations"',
-              "            o.fastMathEnabled = NO;",
-              "#pragma clang diagnostic pop",
-              "        }",
-          ])
-          assert old in text, "Expected MTLMathModeSafe line not found in lui_metal_stubs.m"
-          path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+          replacements = [
+              (
+                  "#import <QuartzCore/CADisplayLink.h>",
+                  "#if defined(__MAC_14_0)\n#import <QuartzCore/CADisplayLink.h>\n#endif",
+              ),
+              (
+                  "- (void)tick:(CADisplayLink *)sender;",
+                  "- (void)tick:(id)sender;",
+              ),
+              (
+                  "- (void)tick:(CADisplayLink *)sender {",
+                  "- (void)tick:(id)sender {",
+              ),
+              (
+                  "    CADisplayLink *display_link;",
+                  "    id display_link;",
+              ),
+              (
+                  "    CADisplayLink *link = display_link;",
+                  "    id link = display_link;",
+              ),
+              (
+                  "        o.mathMode = MTLMathModeSafe;",
+                  "\n".join([
+                      "#if defined(__MAC_15_0)",
+                      "        if (@available(macOS 15.0, *)) {",
+                      "            o.mathMode = MTLMathModeSafe;",
+                      "        } else",
+                      "#endif",
+                      "        {",
+                      "#pragma clang diagnostic push",
+                      '#pragma clang diagnostic ignored "-Wdeprecated-declarations"',
+                      "            o.fastMathEnabled = NO;",
+                      "#pragma clang diagnostic pop",
+                      "        }",
+                  ]),
+              ),
+              (
+                  "    if (@available(macOS 14.0, *)) {\n        [m->display_link invalidate];",
+                  "#if defined(__MAC_14_0)\n    if (@available(macOS 14.0, *)) {\n        [(CADisplayLink *)m->display_link invalidate];",
+              ),
+              (
+                  "        m->display_link = [view displayLinkWithTarget:cadence selector:@selector(tick:)];\n        if (!m->display_link) caml_failwith(\"could not create display link\");\n        float fps = (float)Int_val(vfps);\n        m->display_link.preferredFrameRateRange = CAFrameRateRangeMake(1., fps, fps);\n        [m->display_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];\n    } else {",
+                  "        CADisplayLink *link = [view displayLinkWithTarget:cadence selector:@selector(tick:)];\n        if (!link) caml_failwith(\"could not create display link\");\n        float fps = (float)Int_val(vfps);\n        link.preferredFrameRateRange = CAFrameRateRangeMake(1., fps, fps);\n        [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];\n        m->display_link = link;\n    } else\n#endif\n    {",
+              ),
+          ]
+          for old, new in replacements:
+              assert old in text, f"Expected snippet not found in lui_metal_stubs.m: {old!r}"
+              text = text.replace(old, new, 1)
+          path.write_text(text, encoding="utf-8")
           print("Patched", path)
           PY
           git -C .release-lui config user.name "CI Patch"
           git -C .release-lui config user.email "ci@local"
           git -C .release-lui add platform/native/lui_metal/lui_metal_stubs.m
-          git -C .release-lui commit -m "compat: guard MTLCompileOptions.mathMode for macOS < 15"
+          git -C .release-lui commit -m "compat: guard macOS 14/15 Metal & CADisplayLink APIs for macOS 12"
           echo "LUI_SOURCE=${{ github.workspace }}/.release-lui" >> "$GITHUB_ENV"
 
       - uses: pnpm/action-setup@v4

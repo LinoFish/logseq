@@ -211,6 +211,7 @@ static bool start_play(LogseqAvif *avif) {
 static LogseqAvif *create_decoder(NSMutableData *data, size_t width, size_t height,
                                  NSArray<NSNumber *> *delays) {
   @autoreleasepool {
+#if defined(__MAC_14_0)
     if (@available(macOS 14.0, *)) {
       unsigned picture = 0, auxiliary = 0;
       if (!adapt_handlers(data.mutableBytes, 0, data.length, 0, &picture, &auxiliary) || picture != 1)
@@ -248,6 +249,9 @@ static LogseqAvif *create_decoder(NSMutableData *data, size_t width, size_t heig
       }
       return read_samples(avif, asset, color, alpha, delays) && start_play(avif) ? avif : nil;
     }
+#else
+    (void)data; (void)width; (void)height; (void)delays;
+#endif
     return nil;
   }
 }
@@ -327,7 +331,8 @@ static bool decode_frame(LogseqAvif *avif, size_t index, size_t width,
    metadata that would require a transform or HDR handling in the video path. */
 static NSArray<NSNumber *> *sequence_delays(NSData *data, size_t *width,
                                              size_t *height, size_t *plays) {
-  if (@available(macOS 13.0, *)) {
+#if defined(__MAC_14_0)
+  if (@available(macOS 14.0, *)) {
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
     if (!source) return nil;
     NSString *key = (__bridge NSString *)kCGImagePropertyAVISDictionary;
@@ -361,6 +366,9 @@ static NSArray<NSNumber *> *sequence_delays(NSData *data, size_t *width,
     CFRelease(source);
     return delays;
   }
+#else
+  (void)data; (void)width; (void)height; (void)plays;
+#endif
   return nil;
 }
 #endif
