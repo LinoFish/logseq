@@ -1965,7 +1965,7 @@ let () =
     match metal with
     | Some m ->
       log "renderer: lui_metal";
-      Lui_metal.set_frame_rate m 120;
+      (try Lui_metal.set_frame_rate m 120 with Failure _ -> log "frame-rate request unavailable on this macOS version; using default cadence");
       let layer_style = ref None in
       ( { Lui_host.name = "lui_metal";
           Lui_host.render =

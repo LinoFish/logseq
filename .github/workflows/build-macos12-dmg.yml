@@ -89,6 +89,35 @@ jobs:
           path: .release-lui
           persist-credentials: false
 
+      - name: Patch logseq/lui for macOS 12 Metal compatibility
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path(".release-lui/platform/native/lui_metal/lui_metal_stubs.m")
+          text = path.read_text(encoding="utf-8")
+          old = "        o.mathMode = MTLMathModeSafe;"
+          new = """#if defined(__MAC_15_0)
+        if (@available(macOS 15.0, *)) {
+            o.mathMode = MTLMathModeSafe;
+        } else
+#endif
+        {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            o.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+        }"""
+          assert old in text, "Expected MTLMathModeSafe line not found in lui_metal_stubs.m"
+          path.write_text(text.replace(old, new, 1), encoding="utf-8")
+          print("Patched", path)
+          PY
+          git -C .release-lui config user.name "CI Patch"
+          git -C .release-lui config user.email "ci@local"
+          git -C .release-lui add platform/native/lui_metal/lui_metal_stubs.m
+          git -C .release-lui commit -m "compat: guard MTLCompileOptions.mathMode for macOS < 15"
+          echo "LUI_SOURCE=${{ github.workspace }}/.release-lui" >> "$GITHUB_ENV"
+
       - uses: pnpm/action-setup@v4
         with:
           version: 10.33.0
@@ -244,9 +273,9 @@ jobs:
           path: |
             ~/.opam
             _opam
-          key: macos12-x64-rosetta-opam-${{ env.OCAML_VERSION }}-${{ steps.meta.outputs.pin_hash }}-${{ hashFiles('deps/db-worker/scripts/install-opam-deps.sh', 'deps/db-worker/dune-project', 'deps/db-worker/logseq-db-worker.opam', 'deps/native-http/*', 'deps/ui/scripts/install-opam-deps.sh', 'deps/ui/dune-project') }}
+          key: macos12-x64-rosetta-opam-lui12v2-${{ env.OCAML_VERSION }}-${{ steps.meta.outputs.pin_hash }}-${{ hashFiles('deps/db-worker/scripts/install-opam-deps.sh', 'deps/db-worker/dune-project', 'deps/db-worker/logseq-db-worker.opam', 'deps/native-http/*', 'deps/ui/scripts/install-opam-deps.sh', 'deps/ui/dune-project') }}
           restore-keys: |
-            macos12-x64-rosetta-opam-${{ env.OCAML_VERSION }}-
+            macos12-x64-rosetta-opam-lui12v2-${{ env.OCAML_VERSION }}-
 
       - name: Install pinned x86_64 opam and select local switch
         env:
